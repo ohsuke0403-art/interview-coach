@@ -2,7 +2,13 @@ import streamlit as st
 from ui.page_lang import disable_auto_translate
 from ui.api_client import ApiError, post_complete, mark_task_done
 from ui.interview_state import clear_interview_state
-from ui.scores import is_mock, question_label, show_mock_notice, show_score
+from ui.scores import (
+    is_mock,
+    question_label,
+    show_mock_notice,
+    show_parent_totals,
+    show_question_result,
+)
 from ui.gate import require_passcode
 
 st.set_page_config(
@@ -47,7 +53,7 @@ if not st.session_state.get("completed_once"):
         back_to_interview()
         st.stop()
     try:
-        with st.spinner("結果とタスクを取得しています..."):
+        with st.spinner("採点結果をまとめています..."):
             res = post_complete(session_id)
     except ApiError as e:
         st.error(str(e))
@@ -68,23 +74,32 @@ if results and is_mock(results[0]):
     show_mock_notice()
 
 if "average" in summary:
-    average = f"{summary['average']:.1f}".removesuffix(".0")
-    st.metric("平均点", f"{average} / 100")
+    average = summary["average"]
+    average_text = f"{average:.1f}".removesuffix(".0") if isinstance(average, float) else str(average)
+    st.metric("総合点", f"{average_text} / 100")
 
+show_parent_totals(summary.get("parent_totals") or {})
+
+review = str(summary.get("review") or "").strip()
+if review:
+    st.subheader("総評")
+    st.write(review)
+
+st.subheader("質問ごとの結果")
 for question_id, result in zip(question_ids, results):
     with st.container(border=True):
         st.subheader(question_label(question_id))
         st.write(result.get("question", ""))
         if result.get("has_followup"):
             st.caption("本質問と深掘りの回答を合わせた採点です。")
-        show_score(result)
+        show_question_result(result)
 
 st.subheader("次に取り組むタスク")
-st.caption("終わったタスクにチェックを入れてください。")
+st.caption("優先度の高い順です。終わったタスクにチェックを入れてください。")
 tasks = st.session_state.get("tasks") or []
-for t in tasks:
+for index, t in enumerate(tasks, start=1):
     task_id = t.get("task_id")
-    task_label = f"{t.get('title')}（期限：{t.get('due_date')}）"
+    task_label = f"{index}. {t.get('title')}"
     if t.get("status") == "done":
         st.write("☑️ " + task_label)
         continue

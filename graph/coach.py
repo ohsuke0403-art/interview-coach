@@ -5,10 +5,15 @@ from __future__ import annotations
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import NotRequired
-from schemas_coach import AxisScores, AnswerScore
-from coach_scoring import calculate_overall_score
+from schemas_coach import AnswerScore
 from graph.verify import check_evidence_in_answer
 from providers import scoring_provider
+from sub_item_scoring import (
+    attach_parents,
+    empty_sub_item_scores,
+    question_points,
+    sub_item_keys_for_mode,
+)
 
 
 
@@ -37,6 +42,7 @@ class CoachState(TypedDict):
     job_title: NotRequired[str]
     history_text: NotRequired[str]
     model_id: NotRequired[str]
+    mode: NotRequired[str]
 
 
 def coach_uses_mock() -> bool:
@@ -66,27 +72,47 @@ def passthrough_init(state: CoachState) -> dict:
     _ = state
     return {"status": "running"}
 
-def mock_score_rubric(state: CoachState) -> dict:
-    scores = AxisScores(
-        structure=3,
-        specific=4,
-        logic=3,
-        job_fit=4,
-        credibility=3,
-        delivery=3,
+def _mode(state: CoachState) -> str:
+    """採点に使うモード。未指定なら志望動機。"""
+    mode = state.get("mode") or "motivation"
+    return mode if mode in {"motivation", "episode"} else "motivation"
+
+
+def _draft_from_sub_items(
+    mode: str,
+    sub_item_scores: dict[str, int],
+    *,
+    advice: dict[str, str] | None = None,
+    evidence: list[str] | None = None,
+    micro_feedback: str = "",
+) -> dict:
+    """子項目から親と総合点を付け、保存用の辞書にする。"""
+    attached = attach_parents({"sub_item_scores": sub_item_scores}, mode)
+    parent_scores = attached["parent_scores"]
+    draft = AnswerScore(
+        sub_item_scores={key: sub_item_scores[key] for key in sub_item_keys_for_mode(mode)},
+        parent_scores=parent_scores,
+        sub_item_advice=advice or {},
+        overall=question_points(parent_scores),
+        evidence=evidence or [],
+        risk_flags=[],
+        micro_feedback=micro_feedback,
     )
-    overall = calculate_overall_score(scores)
+    return draft.model_dump()
+
+
+def mock_score_rubric(state: CoachState) -> dict:
+    mode = _mode(state)
     # テスト用に決まった引用文を返す。回答にこの文が無いと検証で落ちる
     evidence = ["メンバー10人の勉強会を月2回開催しました。"]
-
-    draft = AnswerScore(
-        scores=scores,
-        overall=overall,
-        evidence=evidence,
-        risk_flags=[],
-        micro_feedback="mock",
-    )
-    return {"draft_score": draft.model_dump()}
+    return {
+        "draft_score": _draft_from_sub_items(
+            mode,
+            empty_sub_item_scores(mode, 2),
+            evidence=evidence,
+            micro_feedback="mock",
+        )
+    }
 
 def score_rubric(state: CoachState) -> dict:
     if coach_uses_mock():
@@ -96,6 +122,7 @@ def score_rubric(state: CoachState) -> dict:
     from graph.coach_llm import llm_score_rubric
     episode = state.get("episode") or {}
     episode_text = episode.get("es_text") or "" if isinstance(episode, dict) else ""
+    mode = _mode(state)
     parsed, model = llm_score_rubric(
         state.get("user_answer") or "",
         state.get("motivation_text") or "",
@@ -105,24 +132,22 @@ def score_rubric(state: CoachState) -> dict:
         state.get("es_text") or "",
         company_name=state.get("company_name") or "",
         job_title=state.get("job_title") or "",
+        mode=mode,
     )
-    scores = AxisScores(
-        structure=parsed.structure,
-        specific=parsed.specific,
-        logic=parsed.logic,
-        job_fit=parsed.job_fit,
-        credibility=parsed.credibility,
-        delivery=parsed.delivery,
-    )
-    overall = calculate_overall_score(scores)
-    draft = AnswerScore(
-        scores=scores,
-        overall=overall,
-        evidence=parsed.evidence,
-        risk_flags=[],
-        micro_feedback=parsed.micro_feedback,
-    )
-    return {"draft_score": draft.model_dump(), "model_id": model}
+    advice = {
+        key: parsed.sub_item_advice.get(key, "")
+        for key in sub_item_keys_for_mode(mode)
+    }
+    return {
+        "draft_score": _draft_from_sub_items(
+            mode,
+            parsed.sub_item_scores,
+            advice=advice,
+            evidence=parsed.evidence,
+            micro_feedback=parsed.micro_feedback,
+        ),
+        "model_id": model,
+    }
 
 def verify_deterministic(state: CoachState) -> dict:
     flags: list[str] = list(state.get("risk_flags") or [])

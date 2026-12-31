@@ -62,7 +62,7 @@ def post_answer(session_id: str, body: dict) -> dict:
 def post_complete(session_id: str) -> dict:
     r = httpx.post(
         f"{api_base()}/coach/sessions/{session_id}/complete",
-        timeout=60,
+        timeout=180,
     )
     _raise_if_error(r)
     return r.json()

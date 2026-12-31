@@ -9,9 +9,8 @@ def clear_interview_state() -> None:
         "session_id",
         "question_id",
         "question",
-        "last_scores",
-        "last_question_id",
         "interview_finished",
+        "sending",
         # pages/3_結果とタスク.py が保存するキー
         "completed_once",
         "summary",

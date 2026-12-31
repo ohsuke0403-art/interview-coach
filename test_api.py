@@ -115,13 +115,16 @@ class TestAPI(unittest.TestCase):
         self.assertTrue(started["question"])
         self.assertEqual(started["question_id"], "q1")
 
-        self._answer(session_id, "q1")
+        answered = self._answer(session_id, "q1")
+        # 送信の応答には点数を載せない
+        self.assertIsNone(answered["scores"])
 
-        # 保存ファイルを読み、メタデータが回答1件目にあることを確認する
+        # 保存ファイルを読み、裏の採点メタデータが回答1件目にあることを確認する
         saved = load_session(session_id)["answers"][0]
-        self.assertEqual(saved["prompt_version"], "score_rubric_vA")
+        self.assertEqual(saved["prompt_version"], "sub_item_v1")
         self.assertEqual(saved["model_id"], "mock")
         self.assertIn("latency_ms", saved)
+        self.assertEqual(saved["result"]["draft_score"]["overall"], 13)
 
     def test_complete_after_all_answers_and_update_tasks(self) -> None:
         profile_id, started = self._start_session()
@@ -143,8 +146,10 @@ class TestAPI(unittest.TestCase):
         completed = client.post(f"/coach/sessions/{session_id}/complete")
         self.assertEqual(completed.status_code, 200)
         summary = completed.json()["summary"]
-        self.assertEqual(summary["overalls"], [68, 68, 68, 68])
-        self.assertEqual(summary["average"], 68)
+        self.assertEqual(summary["overalls"], [13, 13, 13, 13])
+        self.assertEqual(summary["average"], 52)
+        self.assertIn("continuity", summary["parent_totals"])
+        self.assertTrue(summary["review"])
         tasks = completed.json()["tasks"]
         # タスク数は質問数とは別。この回答では mock が needs_human_review を返すので3件になる
         self.assertEqual(len(tasks), 3)
@@ -182,17 +187,18 @@ class TestAPI(unittest.TestCase):
         rows = load_session(session_id)["answers"]
         self.assertEqual(len(rows), 4)
         for row in rows:
-            self.assertEqual(row["prompt_version"], "score_rubric_vA")
+            self.assertEqual(row["prompt_version"], "sub_item_v1")
             self.assertEqual(row["model_id"], "mock")
             self.assertIn("loop_count", row)
             self.assertIn("risk_flags", row["result"]["draft_score"])
+            self.assertIn("parent_scores", row["result"]["draft_score"])
 
         r = client.post(f"/coach/sessions/{session_id}/complete")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["question_ids"], ["q1", "q2", "q3", "q4"])
         summary = r.json()["summary"]
-        self.assertEqual(summary["overalls"], [68, 68, 68, 68])
-        self.assertEqual(summary["average"], 68)
+        self.assertEqual(summary["overalls"], [13, 13, 13, 13])
+        self.assertEqual(summary["average"], 52)
         tasks = r.json()["tasks"]
         self.assertEqual(len(tasks), 3)
         for task in tasks:
@@ -218,16 +224,18 @@ class TestAPI(unittest.TestCase):
         self.assertFalse(answered["done"])
         # 採点は深掘りの回答まで後回しにする
         self.assertIsNone(answered["scores"])
+        self.assertIsNone(load_session(session_id)["answers"][0]["result"])
 
         # 深掘りは1回だけで、次は本質問に戻る
         answered = self._answer(session_id, "q1-d", _ANSWER_WITHOUT_PERIOD)
         self.assertEqual(answered["question_id"], "q2")
-        self.assertEqual(answered["scores"]["overall"], 68)
+        self.assertIsNone(answered["scores"])
 
         # 点数とメタデータは本回答の行に付く
         base, deep = load_session(session_id)["answers"]
         self.assertEqual(base["model_id"], "mock")
         self.assertEqual(base["result"]["user_answer"], f"{_ANSWER_WITHOUT_PERIOD}\n{_ANSWER_WITHOUT_PERIOD}")
+        self.assertEqual(base["result"]["draft_score"]["overall"], 13)
         self.assertIsNone(deep["result"])
         self.assertNotIn("model_id", deep)
 
@@ -248,12 +256,14 @@ class TestAPI(unittest.TestCase):
         completed = client.post(f"/coach/sessions/{session_id}/complete")
         self.assertEqual(completed.status_code, 200)
         self.assertEqual(completed.json()["question_ids"], ["q1", "q2", "q3", "q4"])
-        self.assertEqual(len(completed.json()["axis_values"]), 4)
+        self.assertEqual(len(completed.json()["parent_values"]), 4)
         results = completed.json()["results"]
         self.assertEqual(len(results), 4)
         self.assertEqual(results[0]["question"], started["question"])
         self.assertTrue(results[0]["has_followup"])
-        self.assertEqual(results[0]["overall"], 68)
+        self.assertEqual(results[0]["overall"], 13)
+        self.assertIn("parent_scores", results[0])
+        self.assertIn("sub_item_scores", results[0])
 
     def test_completion_boundaries(self) -> None:
         _, started = self._start_session()
@@ -270,12 +280,38 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(completed.status_code, 200)
         self.assertFalse(completed.json()["results"][0]["has_followup"])
 
-        # 終わった面接には回答を追加できない
-        extra = client.post(
+        # 終わった面接でも、保存済みの回答の再送は今の状態を返すだけ
+        resent = client.post(
             f"/coach/sessions/{session_id}/answers",
             json={"question_id": "q4", "answer": _ANSWER},
         )
+        self.assertEqual(resent.status_code, 200)
+        self.assertTrue(resent.json()["done"])
+        self.assertEqual(len(load_session(session_id)["answers"]), 4)
+
+        # 保存していない質問の回答は追加できない
+        extra = client.post(
+            f"/coach/sessions/{session_id}/answers",
+            json={"question_id": "q5", "answer": _ANSWER},
+        )
         self.assertEqual(extra.status_code, 409)
+
+    def test_resending_saved_answer_returns_current_question(self) -> None:
+        _, started = self._start_session()
+        session_id = started["session_id"]
+        first = self._answer(session_id, "q1")
+
+        # 待ちきれずに同じ回答をもう一度送っても、回答は増えず次の質問が返る
+        again = self._answer(session_id, "q1")
+        self.assertEqual(again["question_id"], first["question_id"])
+        self.assertEqual(len(load_session(session_id)["answers"]), 1)
+
+        # まだ答えていない先の質問は、これまでどおり拒否する
+        wrong = client.post(
+            f"/coach/sessions/{session_id}/answers",
+            json={"question_id": "q3", "answer": _ANSWER},
+        )
+        self.assertEqual(wrong.status_code, 422)
 
 
 if __name__ == "__main__":

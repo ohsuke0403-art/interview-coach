@@ -87,7 +87,8 @@ class CoachGraphPassTests(unittest.TestCase):
         self.assertEqual(out["status"], "question_completed")
         self.assertIn("claims", out)
         self.assertIn("draft_score", out)
-        self.assertIn("structure", out["draft_score"]["scores"])
+        self.assertIn("intent", out["draft_score"]["sub_item_scores"])
+        self.assertIn("response", out["draft_score"]["parent_scores"])
         blocking = {"quote_mismatch", "episode_unknown", "motivation_drift", "unsupported_claim"}
         self.assertFalse(blocking.intersection(out.get("risk_flags") or []))      
         self.assertEqual(out.get("loop_count"), 0)         

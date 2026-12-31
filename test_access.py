@@ -3,22 +3,17 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
 os.environ["FORCE_MOCK"] = "1"
 
-from app import app
-from routers import coach
 from ui import gate
 
 ROOT = Path(__file__).resolve().parent
-PROFILE = {"company_name": "トヨタ自動車", "job_title": "エンジニア", "motivation_text": "エンジニアとしての熱意"}
 
 class GateTests(unittest.TestCase):
     def setUp(self) -> None:

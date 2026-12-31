@@ -46,7 +46,7 @@ def gemini_json_text(prompt: str) -> tuple[str, str]:
     )
     config = types.GenerateContentConfig(response_mime_type="application/json")
     # SDK 内の短い再試行が尽きたあとも、混雑が収まるまで間を空けて続ける。
-    waits = (30, 60, 90)
+    waits = (20, 20, 20)
     for attempt in range(len(waits) + 1):
         try:
             resp = client.models.generate_content(

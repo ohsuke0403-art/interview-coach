@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from graph import chain_questions, coach, coach_llm
-from graph.session import start_session, submit_answer
+from graph.session import score_ready_units, start_session, submit_answer
+from sub_item_scoring import empty_sub_item_scores
 from schemas_coach import Profile
 
 ANSWER = "書店のレジで待ち時間を測りました。" * 8
@@ -28,11 +29,16 @@ class TargetPromptTests(unittest.TestCase):
 
     def _fake_llm(self, prompt: str) -> tuple[str, str]:
         self.prompts.append(prompt)
+        scores = empty_sub_item_scores("motivation", 3)
+        scores.update(empty_sub_item_scores("episode", 3))
         body = {
             "claims": [{"text": "待ち時間を測った", "episode_id": "ep_main"}],
-            **{axis: 3 for axis in ("structure", "specific", "logic", "job_fit", "credibility", "delivery")},
+            "sub_item_scores": scores,
+            "sub_item_advice": {key: "助言" for key in scores},
             "evidence": ["書店のレジで待ち時間を測りました。"],
             "micro_feedback": "講評",
+            "review": "総評",
+            "tasks": ["同じ質問にもう一度答える", "数字を足す", "自己紹介を書く"],
             "unsupported_claim": False,
             "contradiction": False,
             "kind": "none",
@@ -49,7 +55,9 @@ class TargetPromptTests(unittest.TestCase):
                     mode=mode,
                     **{f"{mode}_text": "書店で働きました。"},
                 )
-                submit_answer(start_session(profile), ANSWER)
+                session = start_session(profile)
+                submit_answer(session, ANSWER)
+                score_ready_units(session)
 
                 # 深掘りの判定、主張の分解、採点、検証の順に4回呼ばれる
                 self.assertEqual(len(self.prompts), 4)

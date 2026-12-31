@@ -2,31 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 from schemas_coach import Profile
-from graph.coach import build_coach_graph
+from graph.coach import build_coach_graph, coach_uses_mock
 from graph.score_unit import history_text, unit_answer_text, unit_question_text
-from graph.schedule import due_date
-from graph.chain_questions import episode_fixed_turns, maybe_episode_deep_turn, motivation_fixed_turns, maybe_motivation_deep_turn  
+from graph.chain_questions import episode_fixed_turns, maybe_episode_deep_turn, motivation_fixed_turns, maybe_motivation_deep_turn
+from sub_item_scoring import parents_for_mode
 
-
-
-# type → title。先に書いたものほど優先して並べる。
-_TASK_TITLES: dict[str, str] = {
-    "retry_question": "同じ問で再回答する",
-    "outline_episode": "エピソードの数字を足す",
-    "motivation_hook": "志望動機に企業名を入れ直す",
-    "drill_short": "1分自己紹介（200字）",
-    "reverse_question_prep": "逆質問を2本書く",
-}
-
-# 3件未満のとき、この順で足りない type を足す
-_FILL_ORDER = (
-    "outline_episode",
-    "motivation_hook",
-    "drill_short",
-    "reverse_question_prep",
+# mock と、総評 LLM が失敗したときに使う固定タスク。上が優先。
+_FALLBACK_TASKS = (
+    "いちばん弱い子項目を1つ選び、同じ質問にもう一度答える",
+    "回答に数字か具体的な行動を1つ足す",
+    "1分で話せる自己紹介を200字で書く",
 )
 
 
@@ -73,16 +59,63 @@ def _units_before(session: dict, index: int) -> list[dict]:
     return units
 
 
+def _profile(session: dict) -> Profile:
+    """セッションのプロフィールを Profile にする。"""
+    profile = session["profile"]
+    if isinstance(profile, Profile):
+        return profile
+    return Profile.model_validate(profile)
+
+
 def scored_answers(session: dict) -> list[dict]:
     """点数が付いた回答だけを返す。点数は本質問1問につき1つ。"""
     return [row for row in session["answers"] if row.get("result")]
+
+
+def scoring_units_ready(session: dict) -> list[str]:
+    """採点できる本質問の ID を返す。深掘りの回答待ちは含めない。"""
+    ready: list[str] = []
+    questions = session["questions"]
+    answers = session["answers"]
+    for index, question in enumerate(questions):
+        if str(question["question_id"]).endswith("-d"):
+            continue
+        if index >= len(answers):
+            continue
+        row = answers[index]
+        if row.get("result") or row.get("scoring_status") in {"scored", "failed"}:
+            continue
+        next_is_deep = (
+            index + 1 < len(questions)
+            and str(questions[index + 1]["question_id"]).endswith("-d")
+        )
+        if next_is_deep and index + 1 >= len(answers):
+            continue
+        ready.append(question["question_id"])
+    return ready
+
+
+def scoring_failed_ids(session: dict) -> list[str]:
+    """採点に失敗した本質問の ID を返す。"""
+    return [
+        row["question_id"]
+        for row in session["answers"]
+        if row.get("scoring_status") == "failed"
+    ]
+
+
+def scoring_unfinished(session: dict) -> bool:
+    """まだ採点が終わっていない本質問があるか。"""
+    if scoring_units_ready(session):
+        return True
+    return any(row.get("scoring_status") == "scoring" for row in session["answers"])
 
 
 def _maybe_deep_question(
     session: dict, question: dict, user_answer: str, history: str = ""
 ) -> dict | None:
     """本質問の回答に欠陥があれば、画面用の深掘り質問を返す。今の回答を保存する前に呼ぶ。"""
-    profile = session["profile"]
+    profile = _profile(session)
     question_id = question["question_id"]
     prior = [row["text"] for row in session["answers"] if not _is_deep(row)]
     if profile.mode == "episode":
@@ -126,141 +159,135 @@ def _score_unit(profile: Profile, unit: dict, history: str) -> dict:
         "es_text": profile.es_text,
         "company_name": profile.company_name,
         "job_title": profile.job_title,
+        "mode": profile.mode,
+        "motivation_text": profile.motivation_text,
+        "episode": {"es_text": profile.episode_text},
     }
     return build_coach_graph().invoke(state)
 
 
-def submit_answer(session: dict, user_answer: str) -> dict | None:
+def _unit_for_base(session: dict, base_index: int) -> tuple[dict, str]:
+    """本質問1問分の採点単位と、それより前のやり取りを返す。"""
+    base_question = session["questions"][base_index]
+    base_answer = session["answers"][base_index]
+    unit = {"base": _turn(base_question, base_answer["text"]), "deep": None}
+    next_index = base_index + 1
+    if (
+        next_index < len(session["questions"])
+        and str(session["questions"][next_index]["question_id"]).endswith("-d")
+        and next_index < len(session["answers"])
+    ):
+        unit["deep"] = _turn(
+            session["questions"][next_index],
+            session["answers"][next_index]["text"],
+        )
+    return unit, history_text(_units_before(session, base_index))
+
+
+def score_ready_units(session: dict) -> list[str]:
+    """採点できる本質問を採点し、結果は本回答の行に保存する。"""
+    profile = _profile(session)
+    scored_ids: list[str] = []
+    for question_id in scoring_units_ready(session):
+        base_index = next(
+            index
+            for index, question in enumerate(session["questions"])
+            if question["question_id"] == question_id
+        )
+        row = session["answers"][base_index]
+        row["scoring_status"] = "scoring"
+        unit, history = _unit_for_base(session, base_index)
+        try:
+            result = _score_unit(profile, unit, history)
+        except Exception as exc:
+            row["scoring_status"] = "failed"
+            row["scoring_error"] = str(exc)
+            continue
+        row["result"] = result
+        row["scoring_status"] = "scored"
+        row["prompt_version"] = "sub_item_v1"
+        row["model_id"] = result.get("model_id", "mock")
+        row["loop_count"] = result.get("loop_count", 0)
+        scored_ids.append(question_id)
+    return scored_ids
+
+
+def submit_answer(session: dict, user_answer: str) -> None:
     """1問分の回答を受け取り、index を進める。100字未満は拒否。
 
-    深掘りが出るときは採点を後回しにして None を返す。
-    深掘りの回答が来たら本回答とまとめて採点し、結果は本回答の行に保存する。
+    採点はここでは行わない。深掘りが出るときは次の質問だけを足す。
     """
     if len(user_answer) < 100:
         raise ValueError("回答は100文字以上で入力してください")
 
     index = session["index"]
     question = session["questions"][index]
-    profile = session["profile"]
-    row = {"question_id": question["question_id"], "text": user_answer, "result": None}
-    turn = _turn(question, user_answer)
+    row = {
+        "question_id": question["question_id"],
+        "text": user_answer,
+        "result": None,
+        "scoring_status": "waiting_deep" if not _is_deep(question) else None,
+    }
 
-    # LLM の呼び出しが失敗しても途中の状態が残らないよう、セッションは最後に更新する
-    if _is_deep(question):
-        base_row = session["answers"][index - 1]
-        unit = {
-            "base": _turn(session["questions"][index - 1], base_row["text"]),
-            "deep": turn,
-        }
-        history = history_text(_units_before(session, index - 1))
-        result = _score_unit(profile, unit, history)
-        base_row["result"] = result
-    else:
+    # 深掘りの判定が失敗しても、途中の状態が残らないよう判定してから保存する
+    if not _is_deep(question):
         history = history_text(_units_before(session, index))
         deep_question = _maybe_deep_question(session, question, user_answer, history)
         if deep_question is not None:
-            result = None
             session["questions"].insert(index + 1, deep_question)
         else:
-            result = _score_unit(profile, {"base": turn, "deep": None}, history)
-            row["result"] = result
+            row["scoring_status"] = "pending"
+    else:
+        session["answers"][index - 1]["scoring_status"] = "pending"
 
     session["answers"].append(row)
     session["index"] += 1
-    return result
 
 
-def _make_task(
-    task_type: str,
-    today: date,
-    *,
-    question_id: str | None = None,
-) -> dict:
-    """1件の宿題辞書を組み立てる。"""
-    title = _TASK_TITLES[task_type]
-    if task_type == "retry_question" and question_id:
-        number = question_id.removeprefix("q").removesuffix("-d")
-        title = f"質問{number} にもう一度回答する"
-    task = {
-        "type": task_type,
-        "title": title,
-        "due_date": due_date(task_type, today).isoformat(),
-    }
-    if question_id is not None:
-        task["question_id"] = question_id
-    return task
+def _task_dicts(titles: list[str] | tuple[str, ...]) -> list[dict]:
+    """優先度順のタスク文を、保存用の辞書にする。"""
+    return [{"title": title} for title in titles]
 
 
-def _build_candidate_tasks(
-    session: dict,
-    today: date,
-) -> list[dict]:
-    """弱い軸とルールから宿題を3〜4件作り、優先度順に並べる。"""
-    answers = scored_answers(session)
-    types_added: set[str] = set()
-    candidates: list[dict] = []
-
-    # needs_human_review の問は最優先で再挑戦
-    for answer in answers:
-        if answer["result"].get("status") != "needs_human_review":
-            continue
-        qid = answer["question_id"]
-        candidates.append(
-            _make_task("retry_question", today, question_id=qid)
-        )
-        types_added.add("retry_question")
-        break
-
-    # 全回答の軸スコアを見て、弱い軸から宿題を決める
-    creds = [
-        a["result"]["draft_score"]["scores"]["credibility"] for a in answers
-    ]
-    fits = [a["result"]["draft_score"]["scores"]["job_fit"] for a in answers]
-    min_cred = min(creds)
-    min_fit = min(fits)
-
-    if min_cred <= min_fit and "outline_episode" not in types_added:
-        candidates.append(_make_task("outline_episode", today))
-        types_added.add("outline_episode")
-
-    if min_fit <= min_cred and "motivation_hook" not in types_added:
-        candidates.append(_make_task("motivation_hook", today))
-        types_added.add("motivation_hook")
-
-    # drill_short はいつも入れる
-    if "drill_short" not in types_added:
-        candidates.append(_make_task("drill_short", today))
-        types_added.add("drill_short")
-
-    # 3件未満ならルール上の type を足す（ダミー文字列は作らない）
-    for task_type in _FILL_ORDER:
-        if len(candidates) >= 3:
-            break
-        if task_type in types_added:
-            continue
-        candidates.append(_make_task(task_type, today))
-        types_added.add(task_type)
-
-    order = list(_TASK_TITLES)
-    return sorted(candidates, key=lambda t: order.index(t["type"]))
-
-
-def close_session(
-    session: dict,
-    today: date,
-) -> tuple[dict, list[dict]]:
+def close_session(session: dict) -> tuple[dict, list[dict]]:
     """全回答の終了後に summary と tasks を返す。"""
     answers = scored_answers(session)
+    profile = _profile(session)
     overalls = [answer["result"]["draft_score"]["overall"] for answer in answers]
-    axis_values = [answer["result"]["draft_score"]["scores"] for answer in answers]
+    parent_values = [answer["result"]["draft_score"]["parent_scores"] for answer in answers]
+    # 親項目ごとに4問分を足すと、30点・30点・40点満点の合計になる
+    parent_totals = {
+        parent: sum(row[parent] for row in parent_values)
+        for parent in parents_for_mode(profile.mode)
+    }
+    review, titles = _overall_review_and_tasks(profile.mode, answers, parent_totals)
     summary = {
         "overalls": overalls,
-        "average": sum(overalls) / len(overalls),
-        "axis_values": axis_values,
+        "average": sum(parent_totals.values()),
+        "parent_totals": parent_totals,
+        "parent_values": parent_values,
+        "review": review,
     }
+    return summary, _task_dicts(titles)
 
-    tasks = _build_candidate_tasks(session, today)
-    return summary, tasks
+
+def _overall_review_and_tasks(
+    mode: str, answers: list[dict], parent_totals: dict[str, float]
+) -> tuple[str, list[str]]:
+    """各問の点と講評から、総評と優先度順のタスク3件を返す。"""
+    fallback_review = "お試しモードのため、総評は固定の文です。各問の子項目を見て、弱いところから直してください。"
+    if coach_uses_mock():
+        return fallback_review, list(_FALLBACK_TASKS)
+    from graph.coach_llm import llm_overall_review
+
+    results = [answer["result"]["draft_score"] for answer in answers]
+    try:
+        review, tasks, _model = llm_overall_review(mode, results, parent_totals)
+    except Exception:
+        return "総評を作れませんでした。各問の講評と子項目を確認してください。", list(_FALLBACK_TASKS)
+    if not review:
+        review = "総評を作れませんでした。各問の講評と子項目を確認してください。"
+    return review, tasks
 
 
 def question_results(session: dict) -> list[dict]:
@@ -271,6 +298,7 @@ def question_results(session: dict) -> list[dict]:
             **answer["result"]["draft_score"],
             "question": texts.get(answer["question_id"], ""),
             "has_followup": f"{answer['question_id']}-d" in texts,
+            "answer": answer.get("text", ""),
         }
         for answer in scored_answers(session)
     ]

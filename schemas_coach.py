@@ -32,18 +32,13 @@ class Profile(BaseModel):
         return self    
 
 
-class AxisScores(BaseModel):
-    structure: int = Field(..., ge=0, le=5)
-    specific: int = Field(..., ge=0, le=5)
-    logic: int = Field(..., ge=0, le=5)
-    job_fit: int = Field(..., ge=0, le=5)
-    credibility: int = Field(..., ge=0, le=5)
-    delivery: int = Field(..., ge=0, le=5)
-
-
 class AnswerScore(BaseModel):
-    scores: AxisScores
-    overall: int = Field(..., ge=0, le=100)
+    """本質問1問分の、子項目・親項目・講評。"""
+    sub_item_scores: dict[str, int]
+    parent_scores: dict[str, float]
+    sub_item_advice: dict[str, str] = Field(default_factory=dict)
+    # 1問分の親項目の合計。満点は25点
+    overall: float = Field(..., ge=0, le=25)
     evidence: list[str] = Field(default_factory=list)
     risk_flags: list[str] = Field(default_factory=list)
     micro_feedback: str = ""
@@ -63,7 +58,6 @@ class SubmitAnswerRequest(BaseModel):
 
 class TaskResponse(BaseModel):
     title: str
-    due_date: str
     status: str
     profile_id: str
     task_id: str
@@ -76,7 +70,7 @@ class QuestionResult(AnswerScore):
 class CompleteSessionResponse(BaseModel):
     summary: dict
     tasks: list[TaskResponse]
-    axis_values: list[dict]
+    parent_values: list[dict] = Field(default_factory=list)
     question_ids: list[str] = Field(default_factory=list)
     results: list[QuestionResult] = Field(default_factory=list)
 
@@ -88,14 +82,15 @@ class DecomposeOutput(BaseModel):
     claims: list[ClaimItem]
 
 class ScoreRubricLLMOutput(BaseModel):
-    structure: int = Field(..., ge=0, le=5)
-    specific: int = Field(..., ge=0, le=5)
-    logic: int = Field(..., ge=0, le=5)
-    job_fit: int = Field(..., ge=0, le=5)
-    credibility: int = Field(..., ge=0, le=5)
-    delivery: int = Field(..., ge=0, le=5)
+    """LLM が返す子項目の点と助言。親の点はコードが計算する。"""
+    sub_item_scores: dict[str, int]
+    sub_item_advice: dict[str, str] = Field(default_factory=dict)
     evidence: list[str] = Field(default_factory=list)
-    micro_feedback: str 
+    micro_feedback: str = ""
+
+class OverallReviewOutput(BaseModel):
+    review: str
+    tasks: list[str]
 
 class VerifyJudgeOutput(BaseModel):
     unsupported_claim: bool

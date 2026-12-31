@@ -1,17 +1,112 @@
 from __future__ import annotations
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from schemas_coach import ProfileResponse, SessionResponse, SubmitAnswerRequest, CompleteSessionResponse, TaskResponse, Profile
-from time import perf_counter
+from time import perf_counter, sleep
 import json
+import threading
 import uuid
 from pathlib import Path
-from graph.session import start_session, submit_answer, close_session, scored_answers, question_results
-from datetime import datetime
+from graph.session import (
+    close_session,
+    question_results,
+    score_ready_units,
+    scored_answers,
+    scoring_failed_ids,
+    scoring_unfinished,
+    start_session,
+    submit_answer,
+)
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 router = APIRouter(prefix="/coach")
+# 同じセッションへの書き込みが重ならないようにする
+_SESSION_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+_SCORE_WAIT_SECONDS = 180
+
+
+def _session_lock(session_id: str) -> threading.Lock:
+    """セッションごとの鍵を返す。"""
+    with _LOCKS_GUARD:
+        lock = _SESSION_LOCKS.get(session_id)
+        if lock is None:
+            lock = threading.Lock()
+            _SESSION_LOCKS[session_id] = lock
+        return lock
+
+
+def _session_path(session_id: str) -> Path:
+    return DATA_DIR / "sessions" / f"{session_id}.json"
+
+
+def _write_session(session_id: str, session: dict) -> None:
+    """セッションを JSON で保存する。"""
+    path = _session_path(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+
+
+def _score_session_in_background(session_id: str) -> None:
+    """回答の保存後に、採点できる本質問を採点する。"""
+    lock = _session_lock(session_id)
+    with lock:
+        try:
+            session = load_session(session_id)
+        except HTTPException:
+            return
+        t0 = perf_counter()
+        score_ready_units(session)
+        elapsed = int((perf_counter() - t0) * 1000)
+        for row in scored_answers(session):
+            if "latency_ms" not in row:
+                row["latency_ms"] = elapsed
+        if isinstance(session.get("profile"), Profile):
+            session["profile"] = session["profile"].model_dump()
+        _write_session(session_id, session)
+
+
+def _wait_until_scored(session_id: str) -> dict:
+    """4問の採点が終わるまで待ち、終わったセッションを返す。"""
+    deadline = perf_counter() + _SCORE_WAIT_SECONDS
+    while True:
+        with _session_lock(session_id):
+            session = load_session(session_id)
+            failed = scoring_failed_ids(session)
+            if failed:
+                errors = [
+                    row.get("scoring_error") or row["question_id"]
+                    for row in session["answers"]
+                    if row.get("scoring_status") == "failed"
+                ]
+                raise HTTPException(
+                    status_code=502,
+                    detail="採点に失敗しました: " + " / ".join(errors),
+                )
+            if not scoring_unfinished(session) and len(scored_answers(session)) == 4:
+                return session
+            # 裏の採点がまだ始まっていないときも、ここで採点する
+            if scoring_unfinished(session):
+                t0 = perf_counter()
+                score_ready_units(session)
+                elapsed = int((perf_counter() - t0) * 1000)
+                for row in scored_answers(session):
+                    if "latency_ms" not in row:
+                        row["latency_ms"] = elapsed
+                if isinstance(session.get("profile"), Profile):
+                    session["profile"] = session["profile"].model_dump()
+                _write_session(session_id, session)
+                failed = scoring_failed_ids(session)
+                if failed:
+                    raise HTTPException(status_code=502, detail="採点に失敗しました")
+                if not scoring_unfinished(session) and len(scored_answers(session)) == 4:
+                    return session
+        if perf_counter() >= deadline:
+            raise HTTPException(status_code=504, detail="採点が終わるまで待てませんでした")
+        sleep(0.2)
+
 
 @router.put("/profile", response_model=ProfileResponse)
 def upsert_profile(body: Profile) -> ProfileResponse:
@@ -40,11 +135,10 @@ def create_session(body: ProfileResponse) -> SessionResponse:
     session_id = str(uuid.uuid4())
     session_dir = DATA_DIR / "sessions"
     session_dir.mkdir(parents=True, exist_ok=True)
-    session_path = session_dir / f"{session_id}.json"
     session = start_session(profile)
     session["profile"] = profile.model_dump()
     first = session["questions"][0]
-    session_path.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+    _write_session(session_id, session)
     return SessionResponse(
         session_id=session_id,
         question_id=first["question_id"],
@@ -53,50 +147,47 @@ def create_session(body: ProfileResponse) -> SessionResponse:
 
 def load_session(session_id: str) -> dict:
     try:
-        path = DATA_DIR / "sessions" / f"{session_id}.json"
+        path = _session_path(session_id)
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="session_idが存在しません")
 
-@router.post("/sessions/{session_id}/answers", response_model=SessionResponse)
-def submit_answer_router(session_id: str, body: SubmitAnswerRequest) -> SessionResponse:
-    session = load_session(session_id)
-    if session["index"] >= len(session["questions"]):
-        raise HTTPException(status_code=409, detail="この面接はすでに終わっています")
-    current = session["questions"][session["index"]]
-    if body.question_id != current["question_id"]:
-        raise HTTPException(status_code=422, detail="question_IDが一致しません")
-    try:
-        session["profile"] = Profile.model_validate(session["profile"])
-        t0 = perf_counter()
-        result = submit_answer(session, body.answer)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # 採点を後回しにしたときは result が None。メタデータは採点した本回答の行に付ける
-    if result is not None:
-        scored = scored_answers(session)[-1]
-        scored["prompt_version"] = "score_rubric_vA"
-        scored["model_id"] = result.get("model_id", "mock")
-        scored["latency_ms"] = int((perf_counter() - t0) * 1000)
-        scored["loop_count"] = result.get("loop_count", 0)
-    session["profile"] = session["profile"].model_dump()
-    session_path = DATA_DIR / "sessions" / f"{session_id}.json"
-    session_path.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
-    done = session["index"] >= len(session["questions"])
-    if done:
-        next_id = current["question_id"]
-        next_text = current["text"]
-    else:
-        nxt = session["questions"][session["index"]]
-        next_id = nxt["question_id"]
-        next_text = nxt["text"]
+@router.post("/sessions/{session_id}/answers", response_model=SessionResponse)
+def submit_answer_router(
+    session_id: str,
+    body: SubmitAnswerRequest,
+    background_tasks: BackgroundTasks,
+) -> SessionResponse:
+    with _session_lock(session_id):
+        session = load_session(session_id)
+        # 待ちきれずに同じ回答がもう一度届いたときは、保存済みとして今の質問を返す
+        resent = any(row["question_id"] == body.question_id for row in session["answers"])
+        if not resent:
+            if session["index"] >= len(session["questions"]):
+                raise HTTPException(status_code=409, detail="この面接はすでに終わっています")
+            current = session["questions"][session["index"]]
+            if body.question_id != current["question_id"]:
+                raise HTTPException(status_code=422, detail="question_IDが一致しません")
+            try:
+                session["profile"] = Profile.model_validate(session["profile"])
+                submit_answer(session, body.answer)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+
+            session["profile"] = session["profile"].model_dump()
+            _write_session(session_id, session)
+        done = session["index"] >= len(session["questions"])
+        shown = session["questions"][-1] if done else session["questions"][session["index"]]
+
+    # 採点は応答のあとで進める。画面には点数を返さない
+    background_tasks.add_task(_score_session_in_background, session_id)
     return SessionResponse(
         session_id=session_id,
-        question_id=next_id,
-        question=next_text,
+        question_id=shown["question_id"],
+        question=shown["text"],
         answer=body.answer,
-        scores=result["draft_score"] if result is not None else None,
+        scores=None,
         done=done,
     )
 
@@ -106,8 +197,9 @@ def complete_session(session_id: str) -> CompleteSessionResponse:
     # 最後の質問まで答えていなければ完了にしない
     if session["index"] < len(session["questions"]):
         raise HTTPException(status_code=409, detail="セッションが完了していません")
+    session = _wait_until_scored(session_id)
     profile_id = session["profile"]["profile_id"]
-    summary, tasks = close_session(session, datetime.now().date())
+    summary, tasks = close_session(session)
     task_list = []
     for task in tasks:
         task_id = str(uuid.uuid4())
@@ -126,10 +218,13 @@ def complete_session(session_id: str) -> CompleteSessionResponse:
     profile_path = DATA_DIR / "profiles" / f"{profile_id}.json"
     profile_path.write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
     question_ids = [answer["question_id"] for answer in scored_answers(session)]
+    with _session_lock(session_id):
+        session["summary"] = summary
+        _write_session(session_id, session)
     return CompleteSessionResponse(
         summary=summary,
         tasks=task_list,
-        axis_values=summary.get("axis_values", []),
+        parent_values=summary.get("parent_values", []),
         question_ids=question_ids,
         results=question_results(session),
     )
@@ -148,7 +243,7 @@ def get_tasks(profile_id: str) -> list[TaskResponse]:
     for n in range(len(profile["tasks"])):
         task_id = profile["tasks"][n]["task_id"]
         task = load_task(task_id)
-        tasks.append(TaskResponse(title=task["title"], due_date=task["due_date"], status=task["status"], profile_id=profile_id, task_id=task_id))
+        tasks.append(TaskResponse(title=task["title"], status=task["status"], profile_id=profile_id, task_id=task_id))
     return tasks
 
 @router.patch("/tasks/{task_id}", response_model=TaskResponse)
@@ -159,5 +254,4 @@ def update_task(task_id: str) -> TaskResponse:
     task["status"] = "done"
     task_path = DATA_DIR / "tasks" / f"{task_id}.json"
     task_path.write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
-    return TaskResponse(title=task["title"], due_date=task["due_date"], status=task["status"], profile_id=task["profile_id"], task_id=task_id)
-
+    return TaskResponse(title=task["title"], status=task["status"], profile_id=task["profile_id"], task_id=task_id)

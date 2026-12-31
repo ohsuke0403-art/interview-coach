@@ -9,19 +9,15 @@ import streamlit.components.v1 as components
 MIC_BRIDGE_LABEL = "__mic_bridge__"
 
 
-def speak_button(text: str, *, remaining: int) -> None:
-    """残りの本質問数と読み上げボタンを1ブロックで出す（質問文はページ側で出す）。
+def speak_button(text: str) -> None:
+    """読み上げボタンを出す（質問文はページ側で出す）。
 
     読み上げは iframe 内で動かす。マイクは親ページが必要なため st.html のまま。
     """
     payload = json.dumps(text or "", ensure_ascii=False)
-    note_color = _note_color()
     components.html(
         f"""
         <div id="interview-speak-wrap" style="margin:0;padding:0;">
-        <p id="interview-remaining" style="margin:0 0 4px 0;font-size:0.875rem;color:{note_color};opacity:0.75;">
-          本質問は残り{remaining}問
-        </p>
         <button id="speak" type="button" style="font-size:16px;padding:6px 12px;margin:0;">
           質問を読み上げる
         </button>
@@ -58,7 +54,8 @@ def speak_button(text: str, *, remaining: int) -> None:
           }})();
         </script>
         """,
-        height=88,
+        # ボタンが枠内に収まる高さにして、下の質問枠へはみ出さないようにする
+        height=48,
     )
 
 
@@ -107,39 +104,48 @@ def interview_answer_layout_styles() -> None:
     st.markdown(
         """
         <style>
-        section.main div[data-testid="stSubheader"] {
+        /* 設定用の空ブロックは、前後の間隔ごと消す */
+        div[data-testid="stElementContainer"]:has(#interview-layout-styles),
+        div[data-testid="stElementContainer"]:has(#mic-bridge-styles) {
+          display: none !important;
+        }
+        /* display:none だと Streamlit が値を拾えないので、流れから外して隠す */
+        div[data-testid="stElementContainer"]:has(input[aria-label="__mic_bridge__"]) {
+          position: absolute !important;
+          width: 1px !important;
+          height: 1px !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        div[data-testid="stSubheader"] {
           margin-bottom: 0 !important;
           padding-bottom: 0 !important;
         }
-        section.main div[data-testid="stCaptionContainer"] {
+        div[data-testid="stCaptionContainer"] {
           margin: 0 !important;
           padding: 0 !important;
         }
-        section.main div[data-testid="stCaptionContainer"] p {
+        div[data-testid="stCaptionContainer"] p {
           margin: 0 !important;
         }
-        section.main div[data-testid="stElementContainer"]:has(#interview-speak-wrap) {
-          margin-top: -0.35rem !important;
-          margin-bottom: 0 !important;
-          padding-bottom: 0 !important;
-        }
-        section.main div[data-testid="stElementContainer"]:has(#interview-speak-wrap)
-          [data-testid="stHtml"] {
-          margin: 0 !important;
+        /* 読み上げボタンは質問○のすぐ下へ寄せ、質問の外枠には重ねない */
+        div[data-testid="stElementContainer"]:has([data-testid="stIFrame"]) {
+          margin-top: -0.4rem !important;
+          margin-bottom: 0.45rem !important;
           padding: 0 !important;
-          min-height: 0 !important;
-          line-height: 1 !important;
         }
-        /* 読み上げボタンと回答欄の間 */
-        section.main
-          div[data-testid="stElementContainer"]:has(#interview-speak-wrap)
-          + div[data-testid="stElementContainer"]:has([data-testid="stTextArea"]) {
-          margin-top: -0.25rem !important;
+        div[data-testid="stElementContainer"]:has([data-testid="stAlert"]) {
+          margin-top: 0.15rem !important;
+          margin-bottom: -0.25rem !important;
         }
-        section.main div[data-testid="stTextArea"] label {
+        div[data-testid="stTextArea"] label {
           margin-bottom: 0.15rem !important;
         }
         </style>
+        <div id="interview-layout-styles"></div>
         """,
         unsafe_allow_html=True,
     )
@@ -159,6 +165,7 @@ def mic_bridge_styles() -> None:
           pointer-events: none;
         }}
         </style>
+        <div id="mic-bridge-styles"></div>
         """,
         unsafe_allow_html=True,
     )

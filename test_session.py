@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import os
 import unittest
-from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ["FORCE_MOCK"] = "1"
 
 from graph import session as session_module
-from graph.session import close_session, start_session, submit_answer
+from graph.session import close_session, score_ready_units, start_session, submit_answer
 from schemas_coach import Profile
 
 EXAMPLE_JSON = Path(__file__).resolve().parent / "profiles" / "example.json"
@@ -36,6 +35,7 @@ class SessionTests(unittest.TestCase):
         session = start_session(profile)
         for _ in range(4):
             submit_answer(session, LONG_ANSWER)
+        score_ready_units(session)
         return session
 
     def test_start_session(self) -> None:
@@ -59,17 +59,19 @@ class SessionTests(unittest.TestCase):
         session = start_session(self.profile)
         self.assertGreaterEqual(len(LONG_ANSWER), 100)
 
-        results = []
         for _ in range(4):
-            result = submit_answer(session, LONG_ANSWER)
-            results.append(result)
+            submit_answer(session, LONG_ANSWER)
+            # 送信の時点では、まだ点数を付けない
+            self.assertIsNone(session["answers"][-1]["result"])
 
         self.assertEqual(session["index"], 4)
         self.assertEqual(len(session["questions"]), 4)
         self.assertEqual(len(session["answers"]), 4)
-        for result in results:
+        score_ready_units(session)
+        for row in session["answers"]:
             # LONG_ANSWER は mock の引用文を含むので、採点が通る
-            self.assertEqual(result["status"], "question_completed")
+            self.assertEqual(row["result"]["status"], "question_completed")
+            self.assertEqual(row["result"]["draft_score"]["overall"], 13)
 
     def test_mock_deep_dive_then_next_base_question(self) -> None:
         """句点のない回答のあとは深掘りが1回だけ入り、次の本質問へ進む。"""
@@ -87,23 +89,28 @@ class SessionTests(unittest.TestCase):
         with patch.object(
             session_module, "build_coach_graph", wraps=session_module.build_coach_graph
         ) as build:
-            self.assertIsNone(submit_answer(session, "あ" * 120))
+            submit_answer(session, "あ" * 120)
+            self.assertEqual(score_ready_units(session), [])
             build.assert_not_called()
             self.assertIsNone(session["answers"][0]["result"])
 
             deep_question = session["questions"][1]["text"]
-            result = submit_answer(session, LONG_ANSWER)
+            submit_answer(session, LONG_ANSWER)
+            scored = score_ready_units(session)
             build.assert_called_once()
 
+        self.assertEqual(scored, ["q1"])
+        result = session["answers"][0]["result"]
         self.assertEqual(result["user_answer"], "あ" * 120 + "\n" + LONG_ANSWER)
         self.assertEqual(result["question_text"], f"{base_question}\n深掘り: {deep_question}")
         self.assertEqual(result["history_text"], "")
         # 点数は本回答の行にだけ残る
-        self.assertEqual(session["answers"][0]["result"], result)
         self.assertIsNone(session["answers"][1]["result"])
 
         # 次の本質問の採点には、深掘りを含むこれまでのやり取りが渡る
-        second = submit_answer(session, LONG_ANSWER)
+        submit_answer(session, LONG_ANSWER)
+        score_ready_units(session)
+        second = session["answers"][2]["result"]
         self.assertIn("問1 回答: " + "あ" * 120, second["history_text"])
         self.assertIn(f"問1 深掘り回答: {LONG_ANSWER}", second["history_text"])
 
@@ -118,19 +125,25 @@ class SessionTests(unittest.TestCase):
             submit_answer(session, current)
         args = judge.call_args.args
         self.assertEqual(args[3], [LONG_ANSWER])
+        # 前の問の採点がまだなら、履歴は空でもよい。採点後なら前の回答が入る
+        score_ready_units(session)
+        with patch.object(
+            session_module, "maybe_motivation_deep_turn", return_value=None
+        ) as judge:
+            submit_answer(session, "う" * 120 + "。")
+        args = judge.call_args.args
+        self.assertEqual(args[3], [LONG_ANSWER, current])
         self.assertIn(f"問1 回答: {LONG_ANSWER}", args[5])
 
-    def test_failed_scoring_keeps_session_unchanged(self) -> None:
-        """採点が失敗しても、同じ質問に答え直せる。"""
+    def test_failed_scoring_marks_question_failed(self) -> None:
+        """採点が失敗しても、回答は残り、失敗として記録する。"""
         session = start_session(self.profile)
-        submit_answer(session, "あ" * 120)
-        with patch.object(session_module, "build_coach_graph", side_effect=RuntimeError):
-            with self.assertRaises(RuntimeError):
-                submit_answer(session, LONG_ANSWER)
-        self.assertEqual(session["index"], 1)
-        self.assertEqual(len(session["answers"]), 1)
+        submit_answer(session, LONG_ANSWER)
+        with patch.object(session_module, "build_coach_graph", side_effect=RuntimeError("boom")):
+            score_ready_units(session)
+        self.assertEqual(session["answers"][0]["scoring_status"], "failed")
         self.assertIsNone(session["answers"][0]["result"])
-        self.assertIsNotNone(submit_answer(session, LONG_ANSWER))
+        self.assertEqual(session["index"], 1)
 
     def test_close_session_counts_one_score_per_base_question(self) -> None:
         """全問で深掘りが出ても、まとめの点数は本質問の4つになる。"""
@@ -138,43 +151,25 @@ class SessionTests(unittest.TestCase):
         for _ in range(8):
             submit_answer(session, "あ" * 120)
         self.assertEqual(session["index"], 8)
-        summary, tasks = close_session(session, date(2026, 10, 8))
+        score_ready_units(session)
+        summary, tasks = close_session(session)
         self.assertEqual(len(summary["overalls"]), 4)
-        self.assertEqual(len(summary["axis_values"]), 4)
-        self.assertEqual(tasks[0]["question_id"], "q1")
+        self.assertEqual(len(summary["parent_values"]), 4)
+        self.assertEqual(len(tasks), 3)
 
     def test_close_session_summary_and_tasks(self) -> None:
-        """4回答から summary と tasks を作る。due_date は文字列の日付。"""
-        today = date(2026, 10, 8)
+        """4回答から summary と、優先度順のタスク3件を作る。"""
         session = self._run_four_answers(self.profile)
 
-        summary, tasks = close_session(session, today)
+        summary, tasks = close_session(session)
         self.assertEqual(len(summary["overalls"]), 4)
-        self.assertEqual(
-            summary["average"],
-            sum(summary["overalls"]) / 4,
-        )
-        # mock では credibility が弱いので、その宿題と共通の宿題で3件になる
-        self.assertEqual(
-            [task["type"] for task in tasks],
-            ["outline_episode", "motivation_hook", "drill_short"],
-        )
+        self.assertEqual(summary["average"], 52)
+        self.assertEqual(summary["parent_totals"]["continuity"], 20)
+        self.assertTrue(summary["review"])
+        self.assertEqual(len(tasks), 3)
         for task in tasks:
-            self.assertIn("type", task)
-            self.assertIn("title", task)
-            self.assertIn("due_date", task)
-            self.assertIsInstance(task["due_date"], str)
-            # YYYY-MM-DD 形式であること
-            self.assertEqual(date.fromisoformat(task["due_date"]).isoformat(), task["due_date"])
-
-    def test_close_session_puts_retry_first(self) -> None:
-        """検証を通らなかった問があると、再回答の宿題が先頭に入る。"""
-        session = start_session(self.profile)
-        for _ in range(4):
-            submit_answer(session, "あ" * 120 + "。")
-        _, tasks = close_session(session, date(2026, 10, 8))
-        self.assertEqual(tasks[0]["type"], "retry_question")
-        self.assertEqual(tasks[0]["title"], "質問1 にもう一度回答する")
+            self.assertTrue(task["title"])
+            self.assertNotIn("due_date", task)
 
 
 if __name__ == "__main__":
