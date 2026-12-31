@@ -34,7 +34,7 @@ cp -n .env.example .env
 
 ## 起動
 
-次のコマンドで、API(FastAPI)と画面(streamlit)が一緒に起動します。
+次のコマンドで、API(FastAPI)と画面(streamlit)が同時に起動します。
 
 ```bash
 ./scripts/run_local.sh
