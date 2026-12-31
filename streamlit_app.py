@@ -1,5 +1,6 @@
 import streamlit as st
 from ui.page_lang import disable_auto_translate
+from ui.gate import require_passcode
 
 st.set_page_config(
     page_title="面接エージェント",
@@ -20,6 +21,8 @@ st.markdown(
 )
 
 disable_auto_translate()
+
+require_passcode()
 
 st.title("面接エージェント")
 st.write("志望動機とガクチカを登録して、本質問4問と必要な深掘りをテキストで練習します")

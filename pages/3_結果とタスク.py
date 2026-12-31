@@ -3,7 +3,7 @@ from ui.page_lang import disable_auto_translate
 from ui.api_client import ApiError, post_complete, mark_task_done
 from ui.interview_state import clear_interview_state
 from ui.scores import is_mock, question_label, show_mock_notice, show_score
-
+from ui.gate import require_passcode
 
 st.set_page_config(
     page_title="結果とタスク",
@@ -32,7 +32,7 @@ def back_to_interview() -> None:
 
 
 disable_auto_translate()
-
+require_passcode()
 st.title("結果とタスク")
 
 if not st.session_state.get("interview_finished"):

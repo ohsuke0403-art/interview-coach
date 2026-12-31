@@ -11,7 +11,7 @@ from ui.speech import (
     mic_button,
     speak_button,
 )
-
+from ui.gate import require_passcode
 st.set_page_config(
     page_title="面接練習",
     page_icon="🕴",
@@ -30,7 +30,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-
+require_passcode()
 # 本質問の数。深掘りは含めない
 BASE_QUESTION_COUNT = 4
 

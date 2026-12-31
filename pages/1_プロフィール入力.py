@@ -1,6 +1,7 @@
 import streamlit as st
 from ui.page_lang import disable_auto_translate
 from ui.api_client import put_profile
+from ui.gate import require_passcode
 
 st.set_page_config(
     page_title="プロフィール入力",
@@ -21,7 +22,7 @@ st.markdown(
 )
 
 disable_auto_translate()
-
+require_passcode()
 st.title("プロフィール")
 st.write("ここでプロフィールを入力します。")
 
