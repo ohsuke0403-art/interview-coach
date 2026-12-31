@@ -1,0 +1,9 @@
+.venv/
+.env
+# 練習で保存したプロフィール・回答・宿題と、そこから書き出したデータ
+data/
+out/
+__pycache__/
+*.py[cod]
+.DS_Store
+.pytest_cache/

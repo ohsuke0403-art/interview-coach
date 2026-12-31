@@ -1,0 +1,13 @@
+openai==3.14.1
+anthropic==1.6.0
+google-genai==2.23.0
+pydantic==2.13.5
+python-dotenv==1.2.3
+fastapi==0.115.6
+uvicorn==0.34.0
+langgraph==1.2.12
+typing-extensions>=4.12.0
+streamlit==1.55.0
+httpx==0.28.1
+scipy==1.17.1
+
