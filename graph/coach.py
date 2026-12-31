@@ -1,4 +1,4 @@
-"""LangGraph コーチグラフ（10/2: CoachState + passthrough_init のみ）。"""
+"""回答を採点し、検証に落ちたら採点し直す LangGraph のコーチグラフ。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from typing_extensions import NotRequired
 from schemas_coach import AxisScores, AnswerScore
 from coach_scoring import calculate_overall_score
-from graph.verify import check_evidence_in_answer, check_episode_id
+from graph.verify import check_evidence_in_answer
 from providers import scoring_provider
 
 
@@ -22,8 +22,6 @@ _BLOCKING_RISK_FLAGS = frozenset({
 
 class CoachState(TypedDict):
     status: str
-    questions: NotRequired[list[Any]]
-    current_q_index: NotRequired[int]
     user_answer: NotRequired[str]
     claims: NotRequired[list[Any]]
     draft_score: NotRequired[Any]
@@ -42,7 +40,7 @@ class CoachState(TypedDict):
 
 
 def coach_uses_mock() -> bool:
-    """Gemini も OpenAI も無い、または FORCE_MOCK のとき mock 採点にする。"""
+    """Gemini のキーが無い、または FORCE_MOCK のとき mock 採点にする。"""
     return scoring_provider() == "mock"
 
 def mock_decompose_claims(state: CoachState) -> dict:
@@ -78,10 +76,8 @@ def mock_score_rubric(state: CoachState) -> dict:
         delivery=3,
     )
     overall = calculate_overall_score(scores)
-    """テスト用: 存在しないテキストXYZ を返すか、メンバー10人の勉強会を月2回開催しました。を返す。"""
-    evidence = ["存在しないテキストXYZ"]
-    if not state.get("force_unsupported_claim"):
-        evidence = ["メンバー10人の勉強会を月2回開催しました。"]
+    # テスト用に決まった引用文を返す。回答にこの文が無いと検証で落ちる
+    evidence = ["メンバー10人の勉強会を月2回開催しました。"]
 
     draft = AnswerScore(
         scores=scores,
@@ -143,10 +139,6 @@ def verify_deterministic(state: CoachState) -> dict:
 
 def verify_judge(state: CoachState) -> dict:
     flags = list(state.get("risk_flags") or [])
-    if state.get("force_unsupported_claim"):
-        if "unsupported_claim" not in flags:
-            flags.append("unsupported_claim")
-        return {"risk_flags": flags}
     if coach_uses_mock():
         return {"risk_flags": flags}
     try:
@@ -225,16 +217,3 @@ def build_coach_graph():
     builder.add_edge("prepare_end", END)
     builder.add_edge("prepare_human_review", END)
     return builder.compile()
-
-
-if __name__ == "__main__":
-    graph = build_coach_graph()
-    initial: CoachState = {
-        "status": "",
-        "loop_count": 0,
-        "max_loops": 3,
-        "user_answer": "ユーザーの回答",
-        "motivation_text": "フィクスチャ",
-        "episode": {"id": "ep1", "title": "サークル代表"},
-    }
-    print(graph.invoke(initial))

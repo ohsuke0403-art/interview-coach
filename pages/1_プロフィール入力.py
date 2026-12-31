@@ -1,4 +1,5 @@
 import streamlit as st
+from ui.page_lang import disable_auto_translate
 from ui.api_client import put_profile
 
 st.set_page_config(
@@ -19,6 +20,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+disable_auto_translate()
+
 st.title("プロフィール")
 st.write("ここでプロフィールを入力します。")
 
@@ -28,14 +31,12 @@ with st.form(key="profile_form"):
     job = st.text_input("志望職種")
     label = "志望動機" if mode == "志望動機" else "エピソード"
     es = st.text_area(label, height=200)
-    weekly = st.number_input("週あたり使える時間(分)", min_value=0, value=30, step=30)
-    interview = st.date_input("面接日(未定なら空でも可)", value=None)
 
     submit_button = st.form_submit_button("保存して練習に進む")
 
     if submit_button:
         if not company.strip():
-            st.error("企業名が空です。")
+            st.error("志望企業が空です。")
         elif not job.strip():
             st.error("志望職種が空です。")
         elif not es.strip():
@@ -48,8 +49,6 @@ with st.form(key="profile_form"):
                 "mode": mode_key,
                 # 選んだモードに合わせて motivation_text か episode_text に入れる
                 f"{mode_key}_text": es.strip(),
-                "weekly_minutes": int(weekly),
-                "interview_date": interview.isoformat() if interview else None,
             }
             try:
                 res = put_profile(body)

@@ -9,8 +9,6 @@ from pydantic import ValidationError
 
 from schemas_coach import Profile
 
-from graph.questions import build_questions
-
 EXAMPLE_JSON = Path(__file__).resolve().parent / "profiles" / "example.json"
 
 
@@ -23,7 +21,6 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(p.motivation_text, "統計で現場の判断を早くしたい。")
         self.assertEqual(p.es_text, "統計で現場の判断を早くしたい。")
         self.assertEqual(p.episode_text, "")
-        self.assertEqual(p.weekly_minutes, 180)
         self.assertEqual(p.mode, "motivation")
 
     def test_invalid_mode_raises(self) -> None:
@@ -64,36 +61,6 @@ class ProfileTests(unittest.TestCase):
                     }
                     with self.assertRaises(ValidationError):
                         Profile.model_validate(data)
-
-    def test_build_questions(self) -> None:
-        profile = Profile.model_validate_json(
-            EXAMPLE_JSON.read_text(encoding="utf-8")
-        )
-        qs = build_questions(profile)
-        self.assertEqual(len(qs), 5)
-        self.assertEqual(
-            [q["intent"] for q in qs],
-            [
-                "motivation",
-                "episode_intro",
-                "episode_deep",
-                "episode_learning",
-                "reverse_question",
-            ],
-        )
-        # q2: 登録ガクチカを話す指示
-        self.assertIn("ガクチカ", qs[1]["text"])
-        self.assertIn("登録", qs[1]["text"])
-        # es_text 全文は質問に貼らない
-        for q in qs:
-            self.assertNotIn(profile.es_text, q["text"])
-        self.assertIn("困難", qs[2]["text"])
-        self.assertIn("行動", qs[2]["text"])
-        self.assertIn("学び", qs[3]["text"])
-        self.assertIn("再現", qs[3]["text"])
-        self.assertIn("逆質問", qs[4]["text"])
-        self.assertIn("2", qs[4]["text"])
-
 
 
 if __name__ == "__main__":

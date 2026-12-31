@@ -1,21 +1,16 @@
-"""採点の実呼び出しは Gemini を優先する。無ければ OpenAI、それも無ければ mock。"""
+"""採点と深掘りは Gemini を使う。キーが無ければ mock。"""
 
 from __future__ import annotations
 
 import os
 import time
 
-OPENAI_MODEL = "gpt-4.1-nano"
 # 公式料金表で新規向けに使える最安 Flash-Lite（2.5-flash-lite は新規 404 あり）
 GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 
 def _env(name: str) -> str:
     return (os.getenv(name) or "").strip()
-
-
-def openai_key() -> str:
-    return _env("OPENAI_API_KEY")
 
 
 def gemini_key() -> str:
@@ -31,13 +26,11 @@ def force_mock() -> bool:
 
 
 def scoring_provider() -> str:
-    """採点に使うプロバイダ。Gemini、OpenAI、mock の順。"""
+    """採点に使うプロバイダ。Gemini のキーがあれば gemini、無ければ mock。"""
     if force_mock():
         return "mock"
     if gemini_key():
         return "gemini"
-    if openai_key():
-        return "openai"
     return "mock"
 
 

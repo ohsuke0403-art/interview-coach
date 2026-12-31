@@ -37,12 +37,6 @@ def _raise_if_error(response: httpx.Response) -> None:
     raise ApiError(response.status_code, detail)
 
 
-def health() -> dict:
-    r = httpx.get(f"{api_base()}/health", timeout=10)
-    _raise_if_error(r)
-    return r.json()
-
-
 def put_profile(body: dict) -> dict:
     r = httpx.put(f"{api_base()}/coach/profile", json=body, timeout=10)
     _raise_if_error(r)
@@ -70,11 +64,6 @@ def post_complete(session_id: str) -> dict:
         f"{api_base()}/coach/sessions/{session_id}/complete",
         timeout=60,
     )
-    _raise_if_error(r)
-    return r.json()
-
-def list_tasks(profile_id: str) -> list:
-    r = httpx.get(f"{api_base()}/coach/profiles/{profile_id}/tasks", timeout=30.0)
     _raise_if_error(r)
     return r.json()
 

@@ -10,7 +10,7 @@ MIC_BRIDGE_LABEL = "__mic_bridge__"
 
 
 def speak_button(text: str, *, remaining: int) -> None:
-    """残りの本質問数と読み上げボタンを1ブロックで出す（質問文は画面に出さない）。
+    """残りの本質問数と読み上げボタンを1ブロックで出す（質問文はページ側で出す）。
 
     読み上げは iframe 内で動かす。マイクは親ページが必要なため st.html のまま。
     """

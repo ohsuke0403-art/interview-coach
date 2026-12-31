@@ -6,10 +6,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-class Episode(BaseModel):
-    id: str = "ep_main"
-    es_text: str = Field(min_length=1)
-
 class ProfileResponse(BaseModel):
     profile_id: str
 
@@ -20,8 +16,6 @@ class Profile(BaseModel):
     mode: Literal["motivation", "episode"] = "motivation"
     motivation_text: str = ""
     episode_text: str = ""
-    weekly_minutes: int = 180
-    interview_date: str | None = None
 
     @property
     def es_text(self) -> str:
@@ -69,17 +63,22 @@ class SubmitAnswerRequest(BaseModel):
 
 class TaskResponse(BaseModel):
     title: str
-    estimated_minutes: int
     due_date: str
     status: str
     profile_id: str
     task_id: str
+
+class QuestionResult(AnswerScore):
+    """結果画面に出す、本質問1問分の採点。"""
+    question: str
+    has_followup: bool = False
 
 class CompleteSessionResponse(BaseModel):
     summary: dict
     tasks: list[TaskResponse]
     axis_values: list[dict]
     question_ids: list[str] = Field(default_factory=list)
+    results: list[QuestionResult] = Field(default_factory=list)
 
 class ClaimItem(BaseModel):
     text: str

@@ -1,27 +1,17 @@
-"""採点 LLM。Gemini を優先し、無ければ OpenAI の構造化出力を使う。"""
+"""採点 LLM。Gemini に JSON を返させて受け取る。"""
 
 from __future__ import annotations
 
 import json
-import os
 
-from openai import OpenAI
 from pydantic import BaseModel
 
-from providers import OPENAI_MODEL, gemini_json_text, openai_key, scoring_provider
+from providers import gemini_json_text, scoring_provider
 from schemas_coach import (
     DecomposeOutput,
     ScoreRubricLLMOutput,
     VerifyJudgeOutput,
 )
-
-
-def _model_name() -> str:
-    return (os.getenv("OPENAI_MODEL") or "").strip() or OPENAI_MODEL
-
-
-def _client() -> OpenAI:
-    return OpenAI(api_key=openai_key(), timeout=120)
 
 
 def _extract_json_value(text: str):
@@ -100,23 +90,11 @@ def _parse_json_model(text: str, schema: type[BaseModel]) -> BaseModel:
 
 
 def _call_schema(prompt: str, schema: type[BaseModel]) -> tuple[BaseModel, str]:
-    """優先プロバイダで JSON を受け、パース結果とモデル名を返す。"""
-    provider = scoring_provider()
-    if provider == "gemini":
-        text, model = gemini_json_text(prompt)
-        return _parse_json_model(text, schema), model
-    elif provider == "openai":
-        resp = _client().beta.chat.completions.parse(
-            model=_model_name(),
-            messages=[{"role": "user", "content": prompt}],
-            response_format=schema,
-        )
-        parsed = resp.choices[0].message.parsed
-        if parsed is None:
-            raise ValueError("OpenAI のパースに失敗")
-        return parsed, resp.model or _model_name()
-    else:
+    """Gemini で JSON を受け、パース結果とモデル名を返す。"""
+    if scoring_provider() != "gemini":
         raise RuntimeError("mock のときは coach_llm を呼ばない想定")
+    text, model = gemini_json_text(prompt)
+    return _parse_json_model(text, schema), model
 
 
 def _target_block(company_name: str, job_title: str, usage: str) -> str:

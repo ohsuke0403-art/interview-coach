@@ -51,9 +51,9 @@ class TargetPromptTests(unittest.TestCase):
                 )
                 submit_answer(start_session(profile), ANSWER)
 
-                # 主張の分解、採点、検証、深掘りの判定の順に4回呼ばれる
+                # 深掘りの判定、主張の分解、採点、検証の順に4回呼ばれる
                 self.assertEqual(len(self.prompts), 4)
-                _, scoring, verify, deep_dive = self.prompts
+                deep_dive, _, scoring, verify = self.prompts
                 self.assertNotIn("志望企業:", verify)
                 for prompt in (scoring, deep_dive):
                     self.assertIn("志望企業: テスト書店", prompt)

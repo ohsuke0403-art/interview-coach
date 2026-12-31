@@ -1,6 +1,5 @@
 import streamlit as st
-from ui.api_client import health
-import streamlit as st
+from ui.page_lang import disable_auto_translate
 
 st.set_page_config(
     page_title="面接エージェント",
@@ -20,11 +19,13 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+disable_auto_translate()
+
 st.title("面接エージェント")
 st.write("志望動機とガクチカを登録して、本質問4問と必要な深掘りをテキストで練習します")
 st.write(
-    "各問の後で6つの観点の点数と短いコメントが返ります。\n\n"
-    f"\n最後に、期限付きのタスクが3~5件でます。"
+    "本質問1問ごとに、6つの観点の点数と短いコメントが返ります。深掘りが出たときは、深掘りの回答と合わせて採点します。\n\n"
+    f"\n最後に、期限付きのタスクが3〜4件出ます。"
 )
 
 if st.button("プロフィールへ"):

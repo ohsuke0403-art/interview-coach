@@ -122,9 +122,6 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(saved["prompt_version"], "score_rubric_vA")
         self.assertEqual(saved["model_id"], "mock")
         self.assertIn("latency_ms", saved)
-        self.assertIsNone(saved["gold_scores"])
-        self.assertIsNone(saved["gold_notes"])
-        self.assertIsNone(saved["sub_item_scores"])
 
     def test_complete_after_all_answers_and_update_tasks(self) -> None:
         profile_id, started = self._start_session()
@@ -149,8 +146,8 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(summary["overalls"], [68, 68, 68, 68])
         self.assertEqual(summary["average"], 68)
         tasks = completed.json()["tasks"]
-        # タスク数は質問数とは別。この回答では mock が needs_human_review を返すので5件になる
-        self.assertEqual(len(tasks), 5)
+        # タスク数は質問数とは別。この回答では mock が needs_human_review を返すので3件になる
+        self.assertEqual(len(tasks), 3)
         for task in tasks:
             self.assertEqual(task["status"], "pending")
 
@@ -189,9 +186,6 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(row["model_id"], "mock")
             self.assertIn("loop_count", row)
             self.assertIn("risk_flags", row["result"]["draft_score"])
-            self.assertIsNone(row["gold_scores"])
-            self.assertIsNone(row["gold_notes"])
-            self.assertIsNone(row["sub_item_scores"])
 
         r = client.post(f"/coach/sessions/{session_id}/complete")
         self.assertEqual(r.status_code, 200)
@@ -200,7 +194,7 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(summary["overalls"], [68, 68, 68, 68])
         self.assertEqual(summary["average"], 68)
         tasks = r.json()["tasks"]
-        self.assertEqual(len(tasks), 5)
+        self.assertEqual(len(tasks), 3)
         for task in tasks:
             self.assertEqual(task["status"], "pending")
         for task in tasks:
@@ -211,7 +205,7 @@ class TestAPI(unittest.TestCase):
         # 完了にした状態が保存されている
         r = client.get(f"/coach/profiles/{profile_id}/tasks")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(r.json()), 5)
+        self.assertEqual(len(r.json()), 3)
         for task in r.json():
             self.assertEqual(task["status"], "done")
 
@@ -222,10 +216,66 @@ class TestAPI(unittest.TestCase):
         answered = self._answer(session_id, "q1", _ANSWER_WITHOUT_PERIOD)
         self.assertEqual(answered["question_id"], "q1-d")
         self.assertFalse(answered["done"])
+        # 採点は深掘りの回答まで後回しにする
+        self.assertIsNone(answered["scores"])
 
         # 深掘りは1回だけで、次は本質問に戻る
         answered = self._answer(session_id, "q1-d", _ANSWER_WITHOUT_PERIOD)
         self.assertEqual(answered["question_id"], "q2")
+        self.assertEqual(answered["scores"]["overall"], 68)
+
+        # 点数とメタデータは本回答の行に付く
+        base, deep = load_session(session_id)["answers"]
+        self.assertEqual(base["model_id"], "mock")
+        self.assertEqual(base["result"]["user_answer"], f"{_ANSWER_WITHOUT_PERIOD}\n{_ANSWER_WITHOUT_PERIOD}")
+        self.assertIsNone(deep["result"])
+        self.assertNotIn("model_id", deep)
+
+    def test_complete_with_deep_dives_returns_four_scores(self) -> None:
+        _, started = self._start_session()
+        session_id = started["session_id"]
+
+        answered = started
+        for _ in range(7):
+            answered = self._answer(session_id, answered["question_id"], _ANSWER_WITHOUT_PERIOD)
+        # 最後の深掘りに答えるまでは完了できない
+        self.assertEqual(answered["question_id"], "q4-d")
+        completed = client.post(f"/coach/sessions/{session_id}/complete")
+        self.assertEqual(completed.status_code, 409)
+
+        answered = self._answer(session_id, "q4-d")
+        self.assertTrue(answered["done"])
+        completed = client.post(f"/coach/sessions/{session_id}/complete")
+        self.assertEqual(completed.status_code, 200)
+        self.assertEqual(completed.json()["question_ids"], ["q1", "q2", "q3", "q4"])
+        self.assertEqual(len(completed.json()["axis_values"]), 4)
+        results = completed.json()["results"]
+        self.assertEqual(len(results), 4)
+        self.assertEqual(results[0]["question"], started["question"])
+        self.assertTrue(results[0]["has_followup"])
+        self.assertEqual(results[0]["overall"], 68)
+
+    def test_completion_boundaries(self) -> None:
+        _, started = self._start_session()
+        session_id = started["session_id"]
+        for i in range(1, 4):
+            self._answer(session_id, f"q{i}")
+
+        # 最後の1問が残っているうちは完了できない
+        completed = client.post(f"/coach/sessions/{session_id}/complete")
+        self.assertEqual(completed.status_code, 409)
+
+        self._answer(session_id, "q4")
+        completed = client.post(f"/coach/sessions/{session_id}/complete")
+        self.assertEqual(completed.status_code, 200)
+        self.assertFalse(completed.json()["results"][0]["has_followup"])
+
+        # 終わった面接には回答を追加できない
+        extra = client.post(
+            f"/coach/sessions/{session_id}/answers",
+            json={"question_id": "q4", "answer": _ANSWER},
+        )
+        self.assertEqual(extra.status_code, 409)
 
 
 if __name__ == "__main__":
