@@ -1,7 +1,7 @@
 import streamlit as st
 from ui.page_lang import disable_auto_translate
 from ui.api_client import ApiError, create_session, post_answer
-from ui.interview_state import clear_interview_state
+from ui.interview_state import clear_interview_state, show_back_to_profile
 from ui.scores import question_label
 from ui.speech import (
     apply_mic_transcript,
@@ -40,6 +40,7 @@ st.title("面接練習")
 
 if not st.session_state.get("profile_id"):
     st.warning("先にプロフィールを保存してください。")
+    show_back_to_profile()
     st.stop()
 
 if st.session_state.get("session_id") and st.session_state.get("interview_finished"):
@@ -124,3 +125,5 @@ if st.session_state.get("interview_finished"):
 if st.button("面接をやり直す"):
     clear_interview_state()
     st.rerun()
+
+show_back_to_profile()

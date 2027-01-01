@@ -1,7 +1,7 @@
 import streamlit as st
 from ui.page_lang import disable_auto_translate
 from ui.api_client import ApiError, post_complete, mark_task_done
-from ui.interview_state import clear_interview_state
+from ui.interview_state import clear_interview_state, show_back_to_profile
 from ui.scores import (
     is_mock,
     question_label,
@@ -35,6 +35,7 @@ def back_to_interview() -> None:
         if st.session_state.get("interview_finished"):
             clear_interview_state()
         st.switch_page("pages/2_面接練習.py")
+    show_back_to_profile()
 
 
 disable_auto_translate()

@@ -2,6 +2,7 @@ import streamlit as st
 from ui.page_lang import disable_auto_translate
 from ui.api_client import put_profile
 from ui.gate import require_passcode
+from ui.interview_state import clear_interview_state
 
 st.set_page_config(
     page_title="プロフィール入力",
@@ -54,6 +55,8 @@ with st.form(key="profile_form"):
             try:
                 res = put_profile(body)
                 st.session_state["profile_id"] = res["profile_id"]
+                # 新しいプロフィールでは、前の面接を続けない
+                clear_interview_state()
                 st.switch_page("pages/2_面接練習.py")
             except Exception as e:
                 st.error(str(e))

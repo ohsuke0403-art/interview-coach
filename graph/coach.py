@@ -150,7 +150,8 @@ def score_rubric(state: CoachState) -> dict:
     }
 
 def verify_deterministic(state: CoachState) -> dict:
-    flags: list[str] = list(state.get("risk_flags") or [])
+    # 再採点のたびに、今回の引用だけを見る。前回のフラグは持ち越さない
+    flags: list[str] = []
     verification: dict[str, str] = {}
 
     draft = state.get("draft_score") or {}

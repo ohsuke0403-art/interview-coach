@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
-from graph.coach import build_coach_graph, passthrough_init, route_after_verify, should_pass, verify_deterministic
+os.environ["FORCE_MOCK"] = "1"
+
+from graph.coach import (
+    build_coach_graph,
+    mock_score_rubric,
+    passthrough_init,
+    route_after_verify,
+    should_pass,
+    verify_deterministic,
+)
 
 FIXTURE_USER_ANSWER = (
     "大学のプログラミングサークルで代表を務め、"
@@ -79,6 +90,18 @@ class VerifyNodeTests(unittest.TestCase):
             "retry",
         )
 
+    def test_verify_drops_flags_from_previous_attempt(self) -> None:
+        # 前回のフラグが残っていても、今回の引用が回答にあれば合格側になる
+        out = verify_deterministic({
+            "user_answer": FIXTURE_USER_ANSWER,
+            "draft_score": {
+                "evidence": ["メンバー10人の勉強会を月2回開催しました。"],
+            },
+            "risk_flags": ["quote_mismatch", "unsupported_claim"],
+        })
+        self.assertEqual(out["risk_flags"], [])
+        self.assertTrue(should_pass({**{"status": "x"}, **out}))
+
 
 class CoachGraphPassTests(unittest.TestCase):
     def test_invoke_pass_reaches_question_completed(self) -> None:
@@ -103,13 +126,35 @@ class CoachGraphFailTests(unittest.TestCase):
         self.assertIn("quote_mismatch", out["risk_flags"] or [])    
 
 class CoachGraphRetryTests(unittest.TestCase):
-    def test_force_always_fail_score_ends_human_review(self) -> None:
+    def test_leftover_flags_do_not_block_a_clean_score(self) -> None:
         graph = build_coach_graph()
         out = graph.invoke(
             base_state(risk_flags=["unsupported_claim"])
         )
-        self.assertEqual(out["status"], "needs_human_review")
-        self.assertEqual(out.get("loop_count"), 3)
+        self.assertEqual(out["status"], "question_completed")
+        self.assertEqual(out.get("loop_count"), 0)
+        self.assertFalse(out.get("risk_flags"))
+
+    def test_retry_can_pass_after_a_bad_quote(self) -> None:
+        calls = {"n": 0}
+
+        def score_once_wrong(state):
+            calls["n"] += 1
+            out = mock_score_rubric(state)
+            if calls["n"] == 1:
+                # 1回目だけ、回答に無い引用を返す
+                draft = dict(out["draft_score"])
+                draft["evidence"] = ["回答に無い引用です。"]
+                out["draft_score"] = draft
+            return out
+
+        graph = build_coach_graph()
+        with patch("graph.coach.mock_score_rubric", side_effect=score_once_wrong):
+            out = graph.invoke(base_state())
+        self.assertEqual(out["status"], "question_completed")
+        self.assertEqual(out.get("loop_count"), 1)
+        self.assertEqual(calls["n"], 2)
+        self.assertNotIn("quote_mismatch", out.get("risk_flags") or [])
 
 
 
