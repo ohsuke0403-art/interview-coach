@@ -144,12 +144,12 @@ def _call_schema(prompt: str, schema: type[BaseModel]) -> tuple[BaseModel, str]:
     return _parse_json_model(text, schema), model
 
 
-def _target_block(company_name: str, job_title: str, usage: str) -> str:
+def _target_block(industry_name: str, job_title: str, usage: str) -> str:
     """志望先の欄を作る。未指定なら空にして、従来のプロンプトを変えない。"""
-    if not (company_name or job_title):
+    if not (industry_name or job_title):
         return ""
     return f"""【志望先】
-志望企業: {company_name or "未指定"}
+志望業界: {industry_name or "未指定"}
 志望職種: {job_title or "未指定"}
 {usage}
 
@@ -202,17 +202,17 @@ def llm_score_rubric(
     history_text: str = "",
     es_text: str = "",
     *,
-    company_name: str = "",
+    industry_name: str = "",
     job_title: str = "",
     mode: str = "motivation",
 ) -> tuple[ScoreRubricLLMOutput, str]:
     """質問への回答を子項目8個で採点する。親の点はここでは付けない。"""
     keys = sub_item_keys_for_mode(mode)
     target_block = _target_block(
-        company_name,
+        industry_name,
         job_title,
-        "継続性や転用の条件は、この志望企業と志望職種に照らして採点してください。"
-        "企業名や職種名を回答で口にしていないことだけでは減点しないでください。",
+        "継続性や転用の条件は、この志望業界と志望職種に照らして採点してください。"
+        "業界名や職種名を回答で口にしていないことだけでは減点しないでください。",
     )
     es_block = es_text or motivation_text or episode_text
     history_block = history_text.strip() or "なし"

@@ -20,7 +20,7 @@ from routers.coach import load_profile, load_session
 client = TestClient(app)
 
 _PROFILE = {
-    "company_name": "トヨタ自動車",
+    "industry_name": "自動車",
     "job_title": "エンジニア",
     "mode": "motivation",
     "motivation_text": "エンジニアとしての熱意",
@@ -69,7 +69,7 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         profile_id = response.json()["profile_id"]
         profile = load_profile(profile_id)
-        self.assertEqual(profile["company_name"], "トヨタ自動車")
+        self.assertEqual(profile["industry_name"], "自動車")
         self.assertEqual(profile["job_title"], "エンジニア")
         self.assertEqual(profile["motivation_text"], "エンジニアとしての熱意")
         self.assertEqual(profile["mode"], "motivation")
@@ -77,7 +77,7 @@ class TestAPI(unittest.TestCase):
 
     def test_coach_profile_upsert_with_only_episode_text(self) -> None:
         body = {
-            "company_name": "トヨタ自動車",
+            "industry_name": "自動車",
             "job_title": "エンジニア",
             "mode": "episode",
             "episode_text": "サークルの会計を表計算に移した。",
@@ -107,7 +107,7 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         profile_id = response.json()["profile_id"]
         profile = load_profile(profile_id)
-        self.assertEqual(profile["company_name"], "例株式会社")
+        self.assertEqual(profile["industry_name"], "情報通信")
 
     def test_one_answer_saves_metadata(self) -> None:
         _, started = self._start_session()

@@ -126,7 +126,7 @@ def _maybe_deep_question(
             prior,
             question["text"],
             history,
-            company_name=profile.company_name,
+            industry_name=profile.industry_name,
             job_title=profile.job_title,
         )
     else:
@@ -137,7 +137,7 @@ def _maybe_deep_question(
             prior,
             question["text"],
             history,
-            company_name=profile.company_name,
+            industry_name=profile.industry_name,
             job_title=profile.job_title,
         )
     if not deep:
@@ -157,7 +157,7 @@ def _score_unit(profile: Profile, unit: dict, history: str) -> dict:
         "question_text": unit_question_text(unit),
         "history_text": history,
         "es_text": profile.es_text,
-        "company_name": profile.company_name,
+        "industry_name": profile.industry_name,
         "job_title": profile.job_title,
         "mode": profile.mode,
         "motivation_text": profile.motivation_text,

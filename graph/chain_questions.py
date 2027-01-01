@@ -243,15 +243,15 @@ def _mock_deep_turn(question_id: str, answer: str) -> dict | None:
         "defect": "具体的な場面が無い",
     }
 
-def _target_block(company_name: str, job_title: str, usage: str) -> str:
+def _target_block(industry_name: str, job_title: str, usage: str) -> str:
     """志望先の欄を作る。未指定なら空にして、従来のプロンプトを変えない。"""
-    if not (company_name or job_title):
+    if not (industry_name or job_title):
         return ""
-    return f"""志望企業: {company_name or "未指定"}
+    return f"""志望業界: {industry_name or "未指定"}
 志望職種: {job_title or "未指定"}
 {usage}
-この企業名や職種名が ES に無いことは矛盾にしない。回答で名前を出していないことだけでは深掘りしない。
-企業について、ES と回答に無い事実を質問に足さない。
+この業界名や職種名が ES に無いことは矛盾にしない。回答で名前を出していないことだけでは深掘りしない。
+業界について、ES と回答に無い事実を質問に足さない。
 
 """
 
@@ -264,12 +264,12 @@ def _llm_judge_episode(
     prior_answers: list[str],
     prior_history: str = "",
     *,
-    company_name: str = "",
+    industry_name: str = "",
     job_title: str = "",
 ) -> dict | None:
     """矛盾か具体的でないかを判定し、必要なら深掘りの質問まで返す。"""
     target = _target_block(
-        company_name,
+        industry_name,
         job_title,
         "q4 では、入社後の活かし方がこの志望職種の仕事につながっているかも見る。"
         "q1〜q3 は過去の経験を聞く質問なので、志望先とのつながりを求めない。",
@@ -382,7 +382,7 @@ def maybe_episode_deep_turn(
     question: str = "",
     prior_history: str = "",
     *,
-    company_name: str = "",
+    industry_name: str = "",
     job_title: str = "",
 ) -> dict | None:
     """本質問の回答に欠陥があれば、深掘りを1回分返す。深掘りの回答には足さない。"""
@@ -397,7 +397,7 @@ def maybe_episode_deep_turn(
         answer,
         prior_answers or [],
         prior_history,
-        company_name=company_name,
+        industry_name=industry_name,
         job_title=job_title,
     )
     if not judged:
@@ -605,12 +605,12 @@ def _llm_judge_motivation(
     prior_answers: list[str],
     prior_history: str = "",
     *,
-    company_name: str = "",
+    industry_name: str = "",
     job_title: str = "",
 ) -> dict | None:
     """矛盾か、理由に原体験が無いかを判定し、必要なら深掘りの質問まで返す。"""
     target = _target_block(
-        company_name,
+        industry_name,
         job_title,
         "質問の「この業界」「弊社」「この職種」が何を指すかを、この志望先から読み取る。"
         "理由が志望先と明らかにずれていれば、質問とずれた理由として扱う。",
@@ -732,7 +732,7 @@ def maybe_motivation_deep_turn(
     question: str = "",
     prior_history: str = "",
     *,
-    company_name: str = "",
+    industry_name: str = "",
     job_title: str = "",
 ) -> dict | None:
     """本質問の回答に欠陥があれば、深掘りを1回分返す。深掘りの回答には足さない。"""
@@ -747,7 +747,7 @@ def maybe_motivation_deep_turn(
         answer,
         prior_answers or [],
         prior_history,
-        company_name=company_name,
+        industry_name=industry_name,
         job_title=job_title,
     )
     if not judged:

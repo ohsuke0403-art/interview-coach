@@ -11,7 +11,7 @@ class ProfileResponse(BaseModel):
 
 class Profile(BaseModel):
     profile_id: str | None = None
-    company_name: str = Field(min_length=1)
+    industry_name: str = Field(min_length=1)
     job_title: str = Field(min_length=1)
     mode: Literal["motivation", "episode"] = "motivation"
     motivation_text: str = ""
@@ -23,6 +23,16 @@ class Profile(BaseModel):
         if self.mode == "episode":
             return self.episode_text
         return self.motivation_text   
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_company_name(cls, data):
+        """以前の保存データは company_name に入っているので、業界名として読む。"""
+        if isinstance(data, dict) and not str(data.get("industry_name") or "").strip():
+            legacy = str(data.get("company_name") or "").strip()
+            if legacy:
+                data = {**data, "industry_name": legacy}
+        return data
 
     @model_validator(mode="after")
     def check_selected_text(self):

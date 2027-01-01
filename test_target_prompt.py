@@ -1,4 +1,4 @@
-"""志望企業と志望職種が LLM へのプロンプトに入ることを確かめる。"""
+"""志望業界と志望職種が LLM へのプロンプトに入ることを確かめる。"""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class TargetPromptTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.prompts.clear()
                 profile = Profile(
-                    company_name="テスト書店",
+                    industry_name="小売",
                     job_title="店舗運営",
                     mode=mode,
                     **{f"{mode}_text": "書店で働きました。"},
@@ -62,9 +62,9 @@ class TargetPromptTests(unittest.TestCase):
                 # 深掘りの判定、主張の分解、採点、検証の順に4回呼ばれる
                 self.assertEqual(len(self.prompts), 4)
                 deep_dive, _, scoring, verify = self.prompts
-                self.assertNotIn("志望企業:", verify)
+                self.assertNotIn("志望業界:", verify)
                 for prompt in (scoring, deep_dive):
-                    self.assertIn("志望企業: テスト書店", prompt)
+                    self.assertIn("志望業界: 小売", prompt)
                     self.assertIn("志望職種: 店舗運営", prompt)
 
     def test_prompt_has_no_target_when_not_given(self) -> None:
@@ -74,7 +74,7 @@ class TargetPromptTests(unittest.TestCase):
         chain_questions.maybe_motivation_deep_turn("q1", "ES", ANSWER)
         self.assertEqual(len(self.prompts), 3)
         for prompt in self.prompts:
-            self.assertNotIn("志望企業:", prompt)
+            self.assertNotIn("志望業界:", prompt)
 
 
 if __name__ == "__main__":

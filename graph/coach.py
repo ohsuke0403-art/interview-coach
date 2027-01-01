@@ -38,7 +38,7 @@ class CoachState(TypedDict):
     episode: NotRequired[Any]
     question_text: NotRequired[str]
     es_text: NotRequired[str]
-    company_name: NotRequired[str]
+    industry_name: NotRequired[str]
     job_title: NotRequired[str]
     history_text: NotRequired[str]
     model_id: NotRequired[str]
@@ -130,7 +130,7 @@ def score_rubric(state: CoachState) -> dict:
         episode_text,
         state.get("history_text") or "",
         state.get("es_text") or "",
-        company_name=state.get("company_name") or "",
+        industry_name=state.get("industry_name") or "",
         job_title=state.get("job_title") or "",
         mode=mode,
     )

@@ -28,7 +28,7 @@ st.write("ここでプロフィールを入力します。")
 
 mode = st.radio("練習するES",["志望動機", "エピソード"], horizontal=True)
 with st.form(key="profile_form"):
-    company = st.text_input("志望企業")
+    industry = st.text_input("志望業界")
     job = st.text_input("志望職種")
     label = "志望動機" if mode == "志望動機" else "エピソード"
     es = st.text_area(label, height=200)
@@ -36,8 +36,8 @@ with st.form(key="profile_form"):
     submit_button = st.form_submit_button("保存して練習に進む")
 
     if submit_button:
-        if not company.strip():
-            st.error("志望企業が空です。")
+        if not industry.strip():
+            st.error("志望業界が空です。")
         elif not job.strip():
             st.error("志望職種が空です。")
         elif not es.strip():
@@ -45,7 +45,7 @@ with st.form(key="profile_form"):
         else:
             mode_key = "motivation" if mode == "志望動機" else "episode"
             body = {
-                "company_name": company.strip(),
+                "industry_name": industry.strip(),
                 "job_title": job.strip(),
                 "mode": mode_key,
                 # 選んだモードに合わせて motivation_text か episode_text に入れる
